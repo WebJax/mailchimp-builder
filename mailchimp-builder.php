@@ -1,8 +1,8 @@
 <?php
 /**
  * Plugin Name: Mailchimp Builder
- * Description: Build newsletter based on posts and events with Mailchimp API and a predesigned newsletter.
- * Version: 1.0.0
+ * Description: Build newsletter based on posts and WP Events with Mailchimp API and a predesigned newsletter.
+ * Version: 1.0.1
  * Author: Din Navn
  * Text Domain: mailchimp-builder
  */
@@ -12,7 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Define plugin constants
-define( 'MAILCHIMP_BUILDER_VERSION', '1.0.0' );
+define( 'MAILCHIMP_BUILDER_VERSION', '1.0.1' );
 define( 'MAILCHIMP_BUILDER_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'MAILCHIMP_BUILDER_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 

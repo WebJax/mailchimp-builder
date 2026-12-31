@@ -73,54 +73,66 @@ class Mailchimp_Builder_Newsletter_Generator {
     }
     
     /**
-     * Get upcoming events from The Events Calendar
+     * Whether WP Events is available as the event source.
+     *
+     * @return bool
+     */
+    private function is_wp_events_active() {
+        return defined( 'WPEVENTS_VERSION' ) && post_type_exists( 'event' );
+    }
+
+    /**
+     * Get upcoming events from WP Events.
+     *
+     * @return WP_Post[]
      */
     private function get_upcoming_events() {
-        // Check if The Events Calendar is active
-        if ( ! class_exists( 'Tribe__Events__Main' ) ) {
+        if ( ! $this->is_wp_events_active() ) {
             return array();
         }
-        
+
         $events_end_date = isset( $this->options['events_end_date'] ) ? $this->options['events_end_date'] : '';
         $group_recurring_events = isset( $this->options['group_recurring_events'] ) ? $this->options['group_recurring_events'] : false;
         $recurring_event_category = isset( $this->options['recurring_event_category'] ) ? $this->options['recurring_event_category'] : '';
-        
+
         $meta_query = array(
             array(
-                'key' => '_EventStartDate',
-                'value' => date( 'Y-m-d H:i:s' ),
+                'key'     => 'event_start',
+                'value'   => $this->now_iso(),
                 'compare' => '>=',
-                'type' => 'DATETIME'
-            )
+                'type'    => 'CHAR',
+            ),
         );
-        
-        // Add end date filter if specified
+
         if ( ! empty( $events_end_date ) ) {
             $meta_query[] = array(
-                'key' => '_EventStartDate',
-                'value' => $events_end_date . ' 23:59:59',
+                'key'     => 'event_start',
+                'value'   => $this->local_datetime_to_iso( $events_end_date . ' 23:59:59' ),
                 'compare' => '<=',
-                'type' => 'DATETIME'
+                'type'    => 'CHAR',
             );
         }
-        
+
         $args = array(
-            'post_type' => 'tribe_events',
-            'post_status' => 'publish',
-            'posts_per_page' => -1, // Get all events, no limit
-            'orderby' => 'meta_value',
-            'order' => 'ASC',
-            'meta_key' => '_EventStartDate',
-            'meta_query' => $meta_query
+            'post_type'      => 'event',
+            'post_status'    => 'publish',
+            'posts_per_page' => -1,
+            'orderby'        => 'meta_value',
+            'order'          => 'ASC',
+            'meta_key'       => 'event_start',
+            'meta_query'     => $meta_query,
         );
-        
+
+        if ( class_exists( '\WPEvents\QueryFilters' ) ) {
+            $args = \WPEvents\QueryFilters::constrain_event_listing_args( $args );
+        }
+
         $events = get_posts( $args );
-        
-        // Group recurring events if enabled and category is specified
+
         if ( $group_recurring_events && ! empty( $recurring_event_category ) ) {
             return $this->group_recurring_events( $events, $recurring_event_category );
         }
-        
+
         return $events;
     }
     
@@ -133,46 +145,39 @@ class Mailchimp_Builder_Newsletter_Generator {
         $regular_events = array();
         
         foreach ( $events as $event ) {
-            // Check if event belongs to the recurring category
-            $event_categories = wp_get_post_terms( $event->ID, 'tribe_events_cat', array( 'fields' => 'slugs' ) );
-            
-            if ( in_array( $recurring_category_slug, $event_categories ) ) {
-                // This is a recurring event - group by title
-                $title = $event->post_title;
-                
-                if ( ! isset( $recurring_events_by_title[$title] ) ) {
-                    $recurring_events_by_title[$title] = array(
+            $event_categories = wp_get_post_terms( $event->ID, 'event_category', array( 'fields' => 'slugs' ) );
+
+            if ( ! is_wp_error( $event_categories ) && in_array( $recurring_category_slug, $event_categories, true ) ) {
+                $group_key = $this->get_recurring_group_key( $event );
+
+                if ( ! isset( $recurring_events_by_title[ $group_key ] ) ) {
+                    $recurring_events_by_title[ $group_key ] = array(
                         'main_event' => $event,
-                        'dates' => array()
+                        'dates'      => array(),
                     );
                 }
-                
-                // Add this date to the list
-                $start_date = get_post_meta( $event->ID, '_EventStartDate', true );
-                $recurring_events_by_title[$title]['dates'][] = array(
-                    'event_id' => $event->ID,
-                    'start_date' => $start_date,
-                    'venue_id' => get_post_meta( $event->ID, '_EventVenueID', true )
+
+                $recurring_events_by_title[ $group_key ]['dates'][] = array(
+                    'event_id'   => $event->ID,
+                    'start_date' => get_post_meta( $event->ID, 'event_start', true ),
+                    'venue_id'   => get_post_meta( $event->ID, 'event_venue', true ),
                 );
             } else {
-                // Regular event - add as-is
                 $regular_events[] = $event;
             }
         }
-        
-        // Convert grouped recurring events back to event objects with additional data
-        foreach ( $recurring_events_by_title as $title => $group_data ) {
+
+        foreach ( $recurring_events_by_title as $group_data ) {
             $main_event = $group_data['main_event'];
-            
-            // Sort dates chronologically
+
             usort( $group_data['dates'], function( $a, $b ) {
                 return strtotime( $a['start_date'] ) - strtotime( $b['start_date'] );
-            });
-            
-            // Add custom property to track grouped dates
+            } );
+
             $main_event->grouped_dates = $group_data['dates'];
             $main_event->is_grouped_recurring = true;
-            
+            $main_event->display_title = $this->get_event_display_title( $main_event );
+
             $grouped_events[] = $main_event;
         }
         
@@ -181,18 +186,161 @@ class Mailchimp_Builder_Newsletter_Generator {
         
         // Sort all events by the earliest date
         usort( $all_events, function( $a, $b ) {
-            $date_a = isset( $a->is_grouped_recurring ) && $a->is_grouped_recurring 
-                ? $a->grouped_dates[0]['start_date'] 
-                : get_post_meta( $a->ID, '_EventStartDate', true );
-                
-            $date_b = isset( $b->is_grouped_recurring ) && $b->is_grouped_recurring 
-                ? $b->grouped_dates[0]['start_date'] 
-                : get_post_meta( $b->ID, '_EventStartDate', true );
+            $date_a = isset( $a->is_grouped_recurring ) && $a->is_grouped_recurring
+                ? $a->grouped_dates[0]['start_date']
+                : get_post_meta( $a->ID, 'event_start', true );
+
+            $date_b = isset( $b->is_grouped_recurring ) && $b->is_grouped_recurring
+                ? $b->grouped_dates[0]['start_date']
+                : get_post_meta( $b->ID, 'event_start', true );
                 
             return strtotime( $date_a ) - strtotime( $date_b );
         });
         
         return $all_events;
+    }
+
+    /**
+     * Current site-local time as ISO 8601.
+     *
+     * @return string
+     */
+    private function now_iso() {
+        if ( class_exists( '\WPEvents\QueryFilters' ) ) {
+            return \WPEvents\QueryFilters::now_iso();
+        }
+
+        return wp_date( DATE_ATOM, time(), wp_timezone() );
+    }
+
+    /**
+     * Convert a local datetime to ISO 8601.
+     *
+     * @param string $local_datetime Local datetime, e.g. "2026-06-30 23:59:59".
+     * @return string
+     */
+    private function local_datetime_to_iso( $local_datetime ) {
+        if ( class_exists( '\WPEvents\QueryFilters' ) ) {
+            return \WPEvents\QueryFilters::local_to_iso( $local_datetime );
+        }
+
+        try {
+            $dt = new DateTimeImmutable( $local_datetime, wp_timezone() );
+            return $dt->format( DATE_ATOM );
+        } catch ( Exception $e ) {
+            unset( $e );
+            return $this->now_iso();
+        }
+    }
+
+    /**
+     * Series parent ID for a WP Events occurrence.
+     *
+     * @param int $event_id Event ID.
+     * @return int
+     */
+    private function get_series_parent_id( $event_id ) {
+        $parent_id = (int) get_post_meta( $event_id, 'occurrence_of', true );
+        if ( ! $parent_id ) {
+            $parent_id = (int) get_post_meta( $event_id, '_recurrence_parent', true );
+        }
+
+        return $parent_id;
+    }
+
+    /**
+     * Grouping key for recurring events.
+     *
+     * WP Events occurrences share a parent series. Imported events without a
+     * parent still group by the public title.
+     *
+     * @param WP_Post $event Event post.
+     * @return string
+     */
+    private function get_recurring_group_key( $event ) {
+        $parent_id = $this->get_series_parent_id( $event->ID );
+        if ( $parent_id ) {
+            return 'series-' . $parent_id;
+        }
+
+        return 'title-' . $this->get_event_display_title( $event );
+    }
+
+    /**
+     * Public event title without the occurrence date suffix.
+     *
+     * @param WP_Post $event Event post.
+     * @return string
+     */
+    private function get_event_display_title( $event ) {
+        if ( ! empty( $event->display_title ) ) {
+            return $event->display_title;
+        }
+
+        $parent_id = $this->get_series_parent_id( $event->ID );
+        if ( $parent_id ) {
+            $parent_title = get_the_title( $parent_id );
+            if ( $parent_title ) {
+                return $parent_title;
+            }
+        }
+
+        return $event->post_title;
+    }
+
+    /**
+     * Venue details from a WP Events venue post.
+     *
+     * @param int|string $venue_id Venue ID.
+     * @return array{name:string,address:string,zip:string,city:string,directions_link:string}
+     */
+    private function get_venue_details( $venue_id ) {
+        $details = array(
+            'name'            => '',
+            'address'         => '',
+            'zip'             => '',
+            'city'            => '',
+            'directions_link' => '',
+        );
+
+        $venue_id = absint( $venue_id );
+        if ( ! $venue_id ) {
+            return $details;
+        }
+
+        $venue = get_post( $venue_id );
+        if ( ! $venue || 'venue' !== $venue->post_type ) {
+            return $details;
+        }
+
+        $details['name']    = get_the_title( $venue_id );
+        $details['address'] = (string) get_post_meta( $venue_id, 'venue_address', true );
+        $details['zip']     = (string) get_post_meta( $venue_id, 'venue_postal_code', true );
+        $details['city']    = (string) get_post_meta( $venue_id, 'venue_city', true );
+
+        if ( class_exists( '\WPEvents\Venue' ) ) {
+            $directions = \WPEvents\Venue::get_directions_url( $venue_id );
+            if ( $directions ) {
+                $details['directions_link'] = $directions;
+            }
+        }
+
+        return $details;
+    }
+
+    /**
+     * Format a WP Events ISO datetime in the site timezone.
+     *
+     * @param string $datetime ISO 8601 datetime.
+     * @return string
+     */
+    private function format_event_datetime( $datetime ) {
+        $timestamp = strtotime( (string) $datetime );
+        if ( ! $timestamp ) {
+            return '';
+        }
+
+        return wp_date( 'j. F Y \k\l. H:i', $timestamp, wp_timezone() );
     }
 
     /**
@@ -591,32 +739,34 @@ class Mailchimp_Builder_Newsletter_Generator {
                 </div>
                 <?php endif; ?>
                 
-                <?php if ( ! empty( $events ) ) : ?>
+                <?php if ( isset( $this->options['include_events'] ) && $this->options['include_events'] ) : ?>
                 <div class="section">
                     <h2 class="section-title">Arrangementer</h2>
+                    <?php if ( empty( $events ) ) : ?>
+                        <div class="item-excerpt">
+                            <?php echo esc_html__( 'Der er ingen kommende arrangementer at vise i den valgte periode.', 'mailchimp-builder' ); ?>
+                        </div>
+                    <?php else : ?>
                     <?php foreach ( $events as $event ) : ?>
                         <?php
                         // Check if this is a grouped recurring event
                         $is_grouped = isset( $event->is_grouped_recurring ) && $event->is_grouped_recurring;
                         
                         if ( $is_grouped ) {
-                            // This is a grouped recurring event - show all dates
                             $grouped_dates = $event->grouped_dates;
                             $first_date = $grouped_dates[0];
                             $venue_id = $first_date['venue_id'];
-                            $venue_name = $venue_id ? get_the_title( $venue_id ) : '';
                         } else {
-                            // Regular single event
-                            $start_date = get_post_meta( $event->ID, '_EventStartDate', true );
-                            $end_date = get_post_meta( $event->ID, '_EventEndDate', true );
-                            $venue_id = get_post_meta( $event->ID, '_EventVenueID', true );
-                            $venue_name = $venue_id ? get_the_title( $venue_id ) : '';
+                            $start_date = get_post_meta( $event->ID, 'event_start', true );
+                            $venue_id = get_post_meta( $event->ID, 'event_venue', true );
                         }
+                        $venue = $this->get_venue_details( $venue_id );
+                        $event_title = $this->get_event_display_title( $event );
                         ?>
                         <a href="<?php echo esc_url( get_permalink( $event->ID ) ); ?>"><?php echo $this->get_featured_image_html( $event->ID ); ?></a>
                         <div class="item-content">
                             <div class="item-title">
-                                <?php echo esc_html( $event->post_title ); ?>
+                                <?php echo esc_html( $event_title ); ?>
                             </div>
                             
                             <?php if ( $is_grouped ) : ?>
@@ -624,25 +774,28 @@ class Mailchimp_Builder_Newsletter_Generator {
                                 <div class="event-dates-list">
                                     <?php foreach ( $grouped_dates as $date_info ) : ?>
                                         <div class="event-date">
-                                            <?php echo date_i18n( 'j. F Y \k\l. H:i', strtotime( $date_info['start_date'] ) ); ?>
+                                            <?php echo esc_html( $this->format_event_datetime( $date_info['start_date'] ) ); ?>
                                         </div>
                                     <?php endforeach; ?>
                                 </div>
                             <?php else : ?>
                                 <!-- Single event date -->
                                 <div class="event-date">
-                                    <?php echo date_i18n( 'j. F Y \k\l. H:i', strtotime( $start_date ) ); ?>
+                                    <?php echo esc_html( $this->format_event_datetime( $start_date ) ); ?>
                                 </div>
                             <?php endif; ?>
                             
-                            <?php if ( $venue_name ) : ?>
-                                <?php $venue_object = tribe_get_venue_object( $venue_id ); ?>
+                            <?php if ( ! empty( $venue['name'] ) ) : ?>
                                 <div class="item-meta">
-                                    <?php echo esc_html( $venue_name ); ?>
-                                    <?php if ( $venue_object ) : ?>
-                                        <br><?php echo esc_html( $venue_object->address ); ?>
-                                        <br><?php echo $venue_object->zip . ' ' . $venue_object->city; ?>
-                                        <br><br>[<a href="<?php echo esc_url( $venue_object->directions_link ); ?>" target="_blank">📍 Find vej</a>]
+                                    <?php echo esc_html( $venue['name'] ); ?>
+                                    <?php if ( ! empty( $venue['address'] ) ) : ?>
+                                        <br><?php echo esc_html( $venue['address'] ); ?>
+                                    <?php endif; ?>
+                                    <?php if ( ! empty( $venue['zip'] ) || ! empty( $venue['city'] ) ) : ?>
+                                        <br><?php echo esc_html( trim( $venue['zip'] . ' ' . $venue['city'] ) ); ?>
+                                    <?php endif; ?>
+                                    <?php if ( ! empty( $venue['directions_link'] ) ) : ?>
+                                        <br><br>[<a href="<?php echo esc_url( $venue['directions_link'] ); ?>" target="_blank">📍 Find vej</a>]
                                     <?php endif; ?>
                                 </div>
                             <?php endif; ?>
@@ -651,6 +804,7 @@ class Mailchimp_Builder_Newsletter_Generator {
                             </div>
                         </div>
                     <?php endforeach; ?>
+                    <?php endif; ?>
                 </div>
                 <?php endif; ?>
                 

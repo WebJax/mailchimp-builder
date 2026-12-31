@@ -246,8 +246,8 @@ class Mailchimp_Builder_Admin_Page {
                                                    value="1" 
                                                    <?php checked( isset( $options['include_events'] ) ? $options['include_events'] : true ); ?> />
                                             <?php _e( 'Inkluder kommende arrangementer', 'mailchimp-builder' ); ?>
-                                            <?php if ( ! class_exists( 'Tribe__Events__Main' ) ) : ?>
-                                                <em style="color: #d63638;"><?php _e( '(The Events Calendar plugin ikke installeret)', 'mailchimp-builder' ); ?></em>
+                                            <?php if ( ! $this->is_wp_events_active() ) : ?>
+                                                <em style="color: #d63638;"><?php _e( '(WP Events plugin ikke installeret)', 'mailchimp-builder' ); ?></em>
                                             <?php endif; ?>
                                         </label>
                                     </td>
@@ -315,7 +315,7 @@ class Mailchimp_Builder_Admin_Page {
                                                name="mailchimp_builder_options[events_end_date]" 
                                                value="<?php echo esc_attr( isset( $options['events_end_date'] ) ? $options['events_end_date'] : date( 'Y-m-d', strtotime( '+3 months' ) ) ); ?>" 
                                                class="regular-text" />
-                                        <p class="description"><?php _e( 'Vis kun arrangementer frem til denne dato (lad være tom for alle kommende)', 'mailchimp-builder' ); ?></p>
+                                        <p class="description"><?php _e( 'Vis kun kommende arrangementer frem til denne dato. Allerede afholdte arrangementer tages ikke med. Lad feltet være tomt for alle kommende.', 'mailchimp-builder' ); ?></p
                                     </td>
                                 </tr>
                                 
@@ -341,7 +341,7 @@ class Mailchimp_Builder_Admin_Page {
                                     <td>
                                         <?php
                                         $event_categories = get_terms( array(
-                                            'taxonomy' => 'tribe_events_cat',
+                                            'taxonomy'   => 'event_category',
                                             'hide_empty' => false,
                                         ) );
                                         ?>
@@ -595,8 +595,8 @@ class Mailchimp_Builder_Admin_Page {
                             </li>
                             <?php endif; ?>
                             <li>
-                                <strong><?php _e( 'The Events Calendar:', 'mailchimp-builder' ); ?></strong>
-                                <?php echo class_exists( 'Tribe__Events__Main' ) ? '<span class="api-status success">✓ Aktiv</span>' : '<span class="api-status error">✗ Ikke installeret</span>'; ?>
+                                <strong><?php _e( 'WP Events:', 'mailchimp-builder' ); ?></strong>
+                                <?php echo $this->is_wp_events_active() ? '<span class="api-status success">✓ Aktiv</span>' : '<span class="api-status error">✗ Ikke installeret</span>'; ?>
                             </li>
                         </ul>
                     </div>
@@ -615,6 +615,15 @@ class Mailchimp_Builder_Admin_Page {
             </div>
         </div>
         <?php
+    }
+
+    /**
+     * Whether WP Events is available as the event source.
+     *
+     * @return bool
+     */
+    private function is_wp_events_active() {
+        return defined( 'WPEVENTS_VERSION' ) && post_type_exists( 'event' );
     }
 
     /**

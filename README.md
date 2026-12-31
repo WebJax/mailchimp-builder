@@ -1,11 +1,11 @@
 # Mailchimp Builder WordPress Plugin
 
-Et WordPress plugin til automatisk at generere og sende nyhedsbreve baseret på seneste indlæg og kommende arrangementer fra The Events Calendar plugin.
+Et WordPress plugin til automatisk at generere og sende nyhedsbreve baseret på seneste indlæg og kommende arrangementer fra WP Events plugin.
 
 ## Funktioner
 
 - **Automatisk nyhedsbrev generering** baseret på seneste WordPress indlæg
-- **Integration med The Events Calendar** plugin for arrangementer
+- **Integration med WP Events** plugin for arrangementer
 - **Udvalgte billeder som headers** for indlæg og arrangementer
 - **Fleksibel datofiltrering** for arrangementer
 - **Mailchimp API integration** for kampagne oprettelse og afsendelse
@@ -74,7 +74,7 @@ Et WordPress plugin til automatisk at generere og sende nyhedsbreve baseret på 
 - WordPress 5.0 eller nyere
 - PHP 7.4 eller nyere
 - Aktiv Mailchimp konto
-- The Events Calendar plugin (valgfri - kun hvis du vil inkludere arrangementer)
+- WP Events plugin (valgfri - kun hvis du vil inkludere arrangementer)
 
 ## Nyhedsbrev Design
 
@@ -113,7 +113,7 @@ For support eller fejlrapporter, kontakt plugin udvikleren.
 - Initial release
 - Grundlæggende nyhedsbrev generering
 - Mailchimp API integration
-- The Events Calendar integration
+- WP Events integration
 - Admin interface
 - Dansk lokalisering
 
